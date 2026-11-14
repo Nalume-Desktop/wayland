@@ -1,0 +1,21 @@
+.{
+    .name = .zushell_wayland,
+    .fingerprint = 0xbac484b752c4afbe,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.0",
+    .dependencies = .{
+        .@"zig-wayland" = .{
+            .url = "git+https://codeberg.org/ifreund/zig-wayland#94db7ba4e0a6b4780a16dbc74c7a2c88f1ebf502",
+            .hash = "wayland-0.8.0-dev-lQa1kuf8AQCeoam8G-XPyaIYvIOk3_wgsspwi4nT_L5q",
+        },
+        .@"wlr-protocols" = .{
+            .url = "git+https://gitlab.freedesktop.org/wlroots/wlr-protocols#bf4fc79abc359eea5a0edec0ac6d4a2b2955f82a",
+            .hash = "N-V-__8AAMq4AQASESNUzI38keQUB1Pz9OXa_YoUwXAgWQQl",
+        },
+        .@"wayland-protocols" = .{
+            .url = "git+https://gitlab.freedesktop.org/wayland/wayland-protocols#819004adb3ab7e46f3fa3caef05b96e20434b244",
+            .hash = "N-V-__8AABUYEQDxk-FzSQ8_9GJPa2UxqI-9-uw7wYqAvULP",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "protocol_index.zig", "protocol_xml.zig", "protocols", "README.md" },
+}
