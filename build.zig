@@ -4,7 +4,29 @@ const ProtocolIndex = @import("protocol_index.zig");
 const package_build = @This();
 
 // This package exports a build-time Scanner, not a pre-generated runtime module.
-pub fn build(_: *std.Build) void {}
+pub fn build(b: *std.Build) void {
+    const target = b.standardTargetOptions(.{});
+    const optimize = b.standardOptimizeOption(.{});
+
+    const xml_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("protocol_xml.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    const index_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("protocol_index.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+
+    const test_step = b.step("test", "Run Wayland protocol XML and index unit tests");
+    test_step.dependOn(&b.addRunArtifact(xml_tests).step);
+    test_step.dependOn(&b.addRunArtifact(index_tests).step);
+}
 
 pub const Scanner = struct {
     upstream: *UpstreamScanner,
@@ -55,8 +77,12 @@ pub const Scanner = struct {
     }
 
     /// Register an external XML before generating any of its globals.
-    /// Custom XML must not redefine interfaces from a selected built-in protocol.
+    /// Source-backed LazyPaths (.src_path) are also indexed so built-in protocol
+    /// dependencies referenced by the custom XML are loaded automatically when
+    /// generate() is called. Generated LazyPaths are forwarded directly to upstream
+    /// and must have any built-in dependencies generated explicitly.
     pub fn addCustomProtocol(self: *Scanner, path: std.Build.LazyPath) void {
         self.upstream.addCustomProtocol(path);
+        self.index.addCustomFile(path);
     }
 };

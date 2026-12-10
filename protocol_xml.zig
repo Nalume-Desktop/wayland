@@ -2,15 +2,21 @@
 //! remain zig-wayland's job. Slices borrow the input document.
 const std = @import("std");
 
+pub const max_depth: usize = 64;
+
 pub const Metadata = struct {
     interfaces: std.ArrayList([]const u8) = .empty,
     references: std.ArrayList([]const u8) = .empty,
+
+    pub fn deinit(self: *Metadata, gpa: std.mem.Allocator) void {
+        self.interfaces.deinit(gpa);
+        self.references.deinit(gpa);
+    }
 };
 
 pub fn parse(gpa: std.mem.Allocator, document: []const u8) !Metadata {
     var result: Metadata = .{};
-    errdefer result.interfaces.deinit(gpa);
-    errdefer result.references.deinit(gpa);
+    errdefer result.deinit(gpa);
     var stack: std.ArrayList([]const u8) = .empty;
     defer stack.deinit(gpa);
     var reader: Reader = .{ .rest = document };
@@ -57,7 +63,10 @@ pub fn parse(gpa: std.mem.Allocator, document: []const u8) !Metadata {
                 }
             }
         }
-        if (!tag.self_closing) try stack.append(gpa, tag.name);
+        if (!tag.self_closing) {
+            if (stack.items.len >= max_depth) return error.NestingTooDeep;
+            try stack.append(gpa, tag.name);
+        }
     }
     if (!root_seen or stack.items.len != 0 or result.interfaces.items.len == 0)
         return error.InvalidProtocol;
@@ -105,7 +114,7 @@ const Reader = struct {
                 const char = self.rest[end];
                 if (quote) |q| {
                     if (char == q) quote = null;
-                } else if (char == 34 or char == 39) {
+                } else if (char == '"' or char == '\'') {
                     quote = char;
                 } else if (char == '>') break;
             }
@@ -118,7 +127,7 @@ const Reader = struct {
             if (closing) body = body[1..];
             if (self_closing) body = body[0 .. body.len - 1];
             const name_end = std.mem.indexOfAny(u8, body, &std.ascii.whitespace) orelse body.len;
-            if (name_end == 0 or (closing and (self_closing or std.mem.trim(u8, body[name_end..], &std.ascii.whitespace).len != 0)))
+            if (name_end == 0 or (closing and std.mem.trim(u8, body[name_end..], &std.ascii.whitespace).len != 0))
                 return error.InvalidXml;
             return .{ .name = body[0..name_end], .attributes = .{ .rest = body[name_end..] }, .closing = closing, .self_closing = self_closing };
         }
@@ -142,10 +151,56 @@ const Attributes = struct {
         const name = std.mem.trimEnd(u8, self.rest[0..equals], &std.ascii.whitespace);
         if (name.len == 0 or std.mem.indexOfAny(u8, name, &std.ascii.whitespace) != null) return error.InvalidXml;
         const value = std.mem.trimStart(u8, self.rest[equals + 1 ..], &std.ascii.whitespace);
-        if (value.len == 0 or (value[0] != 34 and value[0] != 39)) return error.InvalidXml;
+        if (value.len == 0 or (value[0] != '"' and value[0] != '\'')) return error.InvalidXml;
         const end = std.mem.indexOfScalar(u8, value[1..], value[0]) orelse return error.InvalidXml;
         self.rest = value[end + 2 ..];
         if (self.rest.len != 0 and !std.ascii.isWhitespace(self.rest[0])) return error.InvalidXml;
         return .{ .name = name, .value = value[1 .. end + 1] };
     }
 };
+
+test "parse extracts interfaces, cross-interface args, and qualified enums" {
+    const t = std.testing;
+    const doc =
+        \\<?xml version="1.0" encoding="UTF-8"?>
+        \\<!-- comment with <ignored/> -->
+        \\<protocol name="sample">
+        \\  <interface name="my_global" version="1">
+        \\    <description summary="ok"><![CDATA[<not_a_tag/>]]></description>
+        \\    <request name="create">
+        \\      <arg name="surface" type="object" interface="wl_surface"/>
+        \\      <arg name="mode" type="uint" enum='xdg_toplevel.state'/>
+        \\      <arg name="local" type="uint" enum="local_enum"/>
+        \\    </request>
+        \\    <event name="done">
+        \\      <arg name="out" type="object" interface="wl_output"/>
+        \\    </event>
+        \\  </interface>
+        \\</protocol>
+    ;
+    var meta = try parse(t.allocator, doc);
+    defer meta.deinit(t.allocator);
+    try t.expectEqual(@as(usize, 1), meta.interfaces.items.len);
+    try t.expectEqualStrings("my_global", meta.interfaces.items[0]);
+    try t.expectEqual(@as(usize, 3), meta.references.items.len);
+    try t.expectEqualStrings("wl_surface", meta.references.items[0]);
+    try t.expectEqualStrings("xdg_toplevel", meta.references.items[1]);
+    try t.expectEqualStrings("wl_output", meta.references.items[2]);
+}
+
+test "parse rejects malformed XML, DTD declarations, and excessive nesting depth" {
+    const t = std.testing;
+    try t.expectError(error.UnsupportedXmlDeclaration, parse(t.allocator, "<!DOCTYPE protocol><protocol name=\"a\"><interface name=\"b\"/></protocol>"));
+    try t.expectError(error.InvalidXml, parse(t.allocator, "<protocol name=\"a\"><interface name=\"b\"></interface/></protocol>"));
+    try t.expectError(error.InvalidXml, parse(t.allocator, "<protocol name=\"a\"><interface name=\"b\"></wrong></protocol>"));
+    try t.expectError(error.InvalidProtocol, parse(t.allocator, "<not_protocol/>"));
+    try t.expectError(error.InvalidIdentifier, parse(t.allocator, "<protocol name=\"a\"><interface name=\"1bad\"/></protocol>"));
+
+    var deep: std.ArrayList(u8) = .empty;
+    defer deep.deinit(t.allocator);
+    try deep.appendSlice(t.allocator, "<protocol name=\"deep\">");
+    for (0..max_depth) |_| try deep.appendSlice(t.allocator, "<a/><a>");
+    for (0..max_depth) |_| try deep.appendSlice(t.allocator, "</a>");
+    try deep.appendSlice(t.allocator, "</protocol>");
+    try t.expectError(error.NestingTooDeep, parse(t.allocator, deep.items));
+}

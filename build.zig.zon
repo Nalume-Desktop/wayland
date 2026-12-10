@@ -1,6 +1,6 @@
 .{
-    .name = .zushell_wayland,
-    .fingerprint = 0xbac484b752c4afbe,
+    .name = .wayland,
+    .fingerprint = 0xa8d655effd5395e,
     .version = "0.1.0",
     .minimum_zig_version = "0.17.0",
     .dependencies = .{
